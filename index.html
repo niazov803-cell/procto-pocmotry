@@ -1,0 +1,529 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Млечный Путь</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#01020a;color:#e8ecf8;font:14px/1.4 system-ui,sans-serif}
+canvas{display:block}
+#ui{position:fixed;top:16px;left:16px;width:230px;padding:14px 16px;border-radius:14px;background:rgba(20,28,55,.38);border:1px solid rgba(180,200,255,.18);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
+#ui summary{cursor:pointer;font-size:17px;font-family:Georgia,serif}
+#ui label{display:block;margin-top:10px}
+#ui input[type=range]{width:100%;accent-color:#ffd9a0}
+#views{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:12px}
+button{font:inherit;color:inherit;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.14);border-radius:8px;padding:6px;cursor:pointer}
+button:hover,button:focus-visible{background:rgba(255,217,160,.22)}
+#sun{position:fixed;left:0;top:0;pointer-events:none;white-space:nowrap;font-size:12px;text-shadow:0 0 6px #000;display:none}
+#sun::before{content:"";position:absolute;left:-6px;top:-6px;width:10px;height:10px;border:1px solid #8fe8ff;border-radius:50%}
+#sun span{position:absolute;left:10px;top:-9px}
+.tag{position:fixed;left:0;top:0;pointer-events:none;white-space:nowrap;font:italic 13px Georgia,serif;text-shadow:0 0 8px #000,0 0 3px #000;display:none}
+#ui{max-height:calc(100% - 64px);overflow:auto}
+.hide #card,.hide #ui,.hide #sun,.hide .tag{visibility:hidden}
+#card{position:fixed;right:16px;bottom:16px;width:min(320px,calc(100% - 64px));padding:14px 16px;border-radius:14px;background:rgba(20,28,55,.72);border:1px solid rgba(180,200,255,.22);backdrop-filter:blur(14px)}
+#card b{display:block;font:18px Georgia,serif;margin-bottom:6px}
+#card p{margin:4px 0}
+#msg{position:fixed;bottom:16px;left:16px;opacity:.7}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+</head>
+<body>
+<details id="ui" open>
+  <summary>Млечный Путь</summary>
+  <label><input type="checkbox" id="spin" checked> Вращение</label>
+  <label><input type="checkbox" id="mark"> Где Солнечная система</label>
+  <label>Свечение <input type="range" id="bloom" min="0" max="1.8" step="0.05" value="0.6"></label>
+  <label>Яркость <input type="range" id="expo" min="0.4" max="1.8" step="0.05" value="1"></label>
+  <label><input type="checkbox" id="names"> Названия</label>
+  <label><input type="checkbox" id="nova"> Вспышки сверхновых</label>
+  <label>Скорость вращения <input type="range" id="speed" min="0" max="5" step="0.1" value="1"></label>
+  <label><input type="checkbox" id="voice" checked> Озвучивать по клику</label>
+  <label>Голос <select id="voices" style="width:100%;background:#141c37;color:inherit;border-radius:6px;padding:4px"></select></label>
+  <label>Высота голоса (левее — ниже) <input type="range" id="pitch" min="0.5" max="1.6" step="0.05" value="0.75"></label>
+  <label>Темп речи <input type="range" id="rate" min="0.6" max="1.3" step="0.05" value="0.85"></label>
+  <button id="try">Прослушать голос</button>
+  <div id="views">
+    <button data-v="all">Все галактики</button>
+    <button id="tour">Кинотур</button><button id="shot">Сделать снимок</button>
+    <button id="full">На весь экран</button><button id="hide">Скрыть (H)</button>
+    <button data-v="near">Соседние галактики</button><button data-v="main">Общий план</button><button data-v="top">Вид сверху</button>
+    <button data-v="edge">Вид с ребра</button><button data-v="arm">Внутри рукава</button>
+  </div>
+</details>
+<div id="card" hidden><b></b><p></p><p></p><p></p><button>Закрыть</button></div>
+<div id="sun"><span>Солнце, ≈26 000 св. лет от центра</span></div>
+<div id="msg">Загрузка… Нужен интернет для библиотеки Three.js.</div>
+
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {EffectComposer} from 'three/addons/postprocessing/EffectComposer.js';
+import {RenderPass} from 'three/addons/postprocessing/RenderPass.js';
+import {UnrealBloomPass} from 'three/addons/postprocessing/UnrealBloomPass.js';
+import {ShaderPass} from 'three/addons/postprocessing/ShaderPass.js';
+import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';
+
+const $ = id => document.getElementById(id);
+const renderer = new THREE.WebGLRenderer({powerPreference:'high-performance'});
+const PR = Math.min(devicePixelRatio, 1.5);
+renderer.setPixelRatio(PR);
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x010209);
+const camera = new THREE.PerspectiveCamera(50, innerWidth/innerHeight, 0.1, 8000);
+camera.position.set(0, 66, 94);
+const controls = new OrbitControls(camera, renderer.domElement);
+Object.assign(controls, {enableDamping:true, dampingFactor:0.06, minDistance:1, maxDistance:1500, zoomToCursor:true});
+
+// 1 единица = 1000 световых лет
+const rnd = Math.random;
+const gauss = () => Math.sqrt(-2*Math.log(1-rnd())) * Math.cos(2*Math.PI*rnd());
+const R0 = 12, K = Math.tan(13*Math.PI/180), BAR = 0.45;
+// фазы: Персея, Стрельца, Щита-Центавра, Наугольника
+const armAngle = (r, i) => Math.log(r/R0)/K + i*Math.PI/2 + BAR + 0.14*Math.sin(r*0.45+i*2.1) + 0.07*Math.sin(r*1.3+i);
+const polar = (r, a, y) => [r*Math.cos(a), y, -r*Math.sin(a)];
+const thick = r => 0.25 + 1.2*Math.exp(-r/14);
+const SUN_A = Math.log(26/R0)/K + Math.PI/4 + BAR;
+const col = h => new THREE.Color(h);
+const warm = col('#ffd9a0'), pale = col('#fff3dc'), blue = col('#9ab6ea'), hot = col('#dbe6ff'), old = col('#c9a27a');
+
+const uniforms = {uTime:{value:0}, uScale:{value:innerHeight*PR/2}, uMax:{value:64*PR}};
+const vert = `
+attribute float aSize, aAlpha, aPhase; attribute vec3 aColor;
+uniform float uTime, uScale, uMax; varying vec3 vC; varying float vA, vP;
+void main(){
+  vec4 mv = modelViewMatrix*vec4(position,1.);
+  gl_Position = projectionMatrix*mv;
+  float s = aSize*uScale/-mv.z;
+  gl_PointSize = clamp(s, 1.5, uMax);
+  float tw = aPhase>5. ? 1.+.3*sin(uTime*2.+aPhase*40.) : 1.;
+  vA = aAlpha*tw*clamp(s/1.5,.35,1.)*smoothstep(.5, 4.+aSize*3., -mv.z);
+  vC = aColor; vP = aPhase;
+}`;
+const starFrag = `
+varying vec3 vC; varying float vA;
+void main(){
+  float d = length(gl_PointCoord-.5)*2.;
+  float a = (exp(-d*d*7.) - exp(-7.))*vA;
+  if(a<.002) discard;
+  gl_FragColor = vec4(vC, a*.75);
+}`;
+// клочковатое облако: фрактальный шум прямо в шейдере
+const cloudFrag = `
+varying vec3 vC; varying float vA, vP;
+float h(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+float n(vec2 p){vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f);
+  return mix(mix(h(i),h(i+vec2(1,0)),f.x), mix(h(i+vec2(0,1)),h(i+1.),f.x), f.y);}
+void main(){
+  vec2 p = gl_PointCoord-.5;
+  float q = n(p*4.+vP*9.)*.65 + n(p*9.+vP*17.)*.35;
+  float a = (1.-smoothstep(0.,.5,length(p)))*smoothstep(.25,.75,q)*vA;
+  if(a<.003) discard;
+  gl_FragColor = vec4(vC, a);
+}`;
+
+const galaxy = new THREE.Group();
+scene.add(galaxy);
+
+function cloud(list, frag, blending, order, parent = galaxy){
+  const g = new THREE.BufferGeometry();
+  const attr = (name, n, get) => {
+    const a = new Float32Array(list.length*n);
+    list.forEach((s, i) => { const v = get(s); n>1 ? a.set(v, i*n) : a[i] = v; });
+    g.setAttribute(name, new THREE.BufferAttribute(a, n));
+  };
+  attr('position', 3, s => s.p);
+  attr('aColor', 3, s => [s.c.r, s.c.g, s.c.b]);
+  attr('aSize', 1, s => s.s);
+  attr('aAlpha', 1, s => s.a);
+  attr('aPhase', 1, () => rnd()*6.28);
+  const pts = new THREE.Points(g, new THREE.ShaderMaterial({uniforms, vertexShader:vert, fragmentShader:frag,
+    transparent:true, depthWrite:false, depthTest:false, blending}));
+  pts.renderOrder = order;
+  pts.frustumCulled = false;
+  parent.add(pts);
+}
+
+const stars = [], neb = [], dust = [];
+function star(p, c, a, size){
+  const bright = rnd() < 0.006;
+  if(rnd() < 0.04) c = col('#ff9466');
+  stars.push({p, c, a: bright ? 1 : a, s: bright ? 0.9 : size || 0.16+rnd()*rnd()*0.35});
+}
+// балдж и перемычка
+const cb = Math.cos(BAR), sb = Math.sin(BAR);
+for(let i=0;i<38000;i++){
+  const bar = i<24000;
+  const x = gauss()*(bar?5.8:2.6), z = gauss()*(bar?1.7:2.6), y = gauss()*(bar?0.9:1.7);
+  star([x*cb - z*sb, y, -(x*sb + z*cb)], warm.clone().lerp(pale, rnd()), 0.22);
+}
+// четыре рукава
+for(let i=0;i<72000;i++){
+  const arm = i%4, major = arm===0||arm===2;
+  if(!major && rnd()<0.3) continue;
+  const r = R0 + Math.pow(rnd(),1.3)*38;
+  const spread = gauss()*(0.8 + r*0.035);
+  const t = THREE.MathUtils.clamp((r-R0)/22 + gauss()*0.15, 0, 1);
+  const c = pale.clone().lerp(blue, t);
+  if(rnd()<0.12) c.copy(hot);
+  star(polar(r+spread, armAngle(r,arm)+gauss()*0.035, gauss()*thick(r)*0.6), c, 0.55*(1-0.5*t*t*t));
+}
+for(let i=0;i<60000;i++){
+  const r = R0 + Math.pow(rnd(),1.2)*36, arm = rnd()*4|0;
+  star(polar(r+gauss()*(1.5+r*0.06), armAngle(r,arm)+gauss()*0.08, gauss()*thick(r)*0.5), pale.clone().lerp(blue, rnd()), 0.22, 0.09+rnd()*0.09);
+}
+// шпора Ориона
+for(let i=0;i<4000;i++){
+  const r = 22 + rnd()*9;
+  star(polar(r+gauss()*0.7, SUN_A+Math.log(r/26)/K, gauss()*0.35), hot, 0.45);
+}
+// диффузный диск и гало
+for(let i=0;i<28000;i++){
+  const r = 3 - 13*Math.log(1-rnd()*0.97);
+  star(polar(r, rnd()*6.283, gauss()*thick(r)), old.clone().lerp(blue, Math.min(r/60,.6)), 0.25);
+}
+for(let i=0;i<9000;i++){
+  const v = new THREE.Vector3(gauss(), gauss()*0.7, gauss()).multiplyScalar(19);
+  star(v.toArray(), old, 0.3);
+}
+// мягкое свечение ядра
+for(let i=0;i<260;i++)
+  neb.push({p:[gauss()*2.5, gauss(), gauss()*2.5], c:warm, a:0.07, s:4+rnd()*5});
+// области H II: собраны в группы вдоль рукавов
+const pink = ['#e0607f','#c8628f','#f07a8a','#7fb8c8'].map(col);
+for(let i=0;i<150;i++){
+  const arm = i%4, r = R0+2+rnd()*30, a = armAngle(r,arm)+gauss()*0.04, c = pink[rnd()*4|0];
+  for(let j=0;j<6;j++){
+    const p = polar(r+gauss()*0.8, a+gauss()*0.02, gauss()*0.25);
+    neb.push({p, c, a:0.3, s:0.8+rnd()*2});
+    star(p, hot, 0.8);
+  }
+}
+// пылевые полосы по внутреннему краю рукавов и в перемычке
+const browns = ['#030101','#120804','#1f0f08'].map(col);
+for(let i=0;i<9000;i++){
+  const arm = i%4, r = R0-2+Math.pow(rnd(),1.4)*33;
+  const wob = Math.sin(r*1.7+arm*2)*0.45;
+  dust.push({p:polar(r-1.6-r*0.015+wob+gauss()*0.55, armAngle(r,arm)+gauss()*0.02, gauss()*0.28),
+    c:browns[rnd()*3|0], a:0.34*(1-r/55), s:0.9+rnd()*rnd()*3});
+}
+for(let i=0;i<700;i++){
+  const side = i%2?1:-1, x = side*(2+rnd()*10), z = side*(1.3-Math.abs(x)*0.05)+gauss()*0.35;
+  dust.push({p:[x*cb-z*sb, gauss()*0.25, -(x*sb+z*cb)], c:browns[1], a:0.22, s:1+rnd()*2});
+}
+
+// порядок: дальние звёзды, туманности, пыль, затем часть звёзд «перед пылью»
+const front = stars.filter((_, i) => i%4===0), back = stars.filter((_, i) => i%4!==0);
+cloud(back, starFrag, THREE.AdditiveBlending, 1);
+cloud(neb, cloudFrag, THREE.AdditiveBlending, 2);
+cloud(dust, cloudFrag, THREE.NormalBlending, 3);
+cloud(front, starFrag, THREE.AdditiveBlending, 4);
+
+// диффузный свет диска и волокна пыли
+const disk = new THREE.Mesh(new THREE.PlaneGeometry(130,130).rotateX(-Math.PI/2), new THREE.ShaderMaterial({
+  transparent:true, depthWrite:false, depthTest:false, blending:THREE.AdditiveBlending, side:THREE.DoubleSide,
+  vertexShader:`varying vec3 vL, vW;
+  void main(){ vL=position; vec4 w=modelMatrix*vec4(position,1.); vW=w.xyz; gl_Position=projectionMatrix*viewMatrix*w; }`,
+  fragmentShader:`varying vec3 vL, vW;
+  float h(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+  float n(vec2 p){vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f);
+    return mix(mix(h(i),h(i+vec2(1,0)),f.x), mix(h(i+vec2(0,1)),h(i+1.),f.x), f.y);}
+  float fbm(vec2 p){float v=0.,a=.5; for(int i=0;i<5;i++){v+=a*n(p); p=p*2.03+7.1; a*=.5;} return v;}
+  void main(){
+    float r = max(length(vL.xz), .01), a = atan(-vL.z, vL.x);
+    float u = a - log(r/${R0}.)/${K} - ${BAR};
+    float i = mod(floor(u/1.5708+.5), 4.);
+    u -= .14*sin(r*.45+i*2.1) + .07*sin(r*1.3+i);
+    vec2 q = vec2(cos(u), sin(u))*r*.28 + r*.11;
+    vec2 w = vec2(fbm(q*1.7), fbm(q*1.7+5.2)) - .5;
+    float cl = fbm(q+w*1.6), fine = fbm(q*4.+w*5.), grain = fbm(vL.xz*2.3);
+    float arm = pow(.5+.5*cos(4.*u + w.x*2.5), 2.5) * (1.+.3*cos(2.*u));
+    float outer = smoothstep(9., 15., r), fade = exp(-r/23.)*(1.-smoothstep(38., 60., r+(cl-.5)*24.));
+    vec3 c = mix(vec3(1.,.76,.5), vec3(.36,.5,.82), smoothstep(10., 30., r));
+    vec3 light = c * fade * (.06 + .85*arm*outer*smoothstep(.3,.72,cl)) * (.25+1.5*fine) * (.55+.9*grain);
+    light += vec3(1.,.28,.4) * fade * arm*outer * smoothstep(.66,.8,fbm(q*5.+3.)) * .8;
+    float cb = cos(${BAR}), sb = sin(${BAR});
+    vec2 b = vec2(vL.x*cb - vL.z*sb, -vL.x*sb - vL.z*cb);
+    light += vec3(1.,.8,.52) * (.4*exp(-dot(b/vec2(9.,3.2), b/vec2(9.,3.2))) + .55*exp(-r*r/13.)) * (.85+.3*grain);
+    float lane = pow(.5+.5*cos(4.*(u - log((r+1.8)/r)/${K}) + w.y*4.), 4.);
+    float dust = lane*smoothstep(.34,.62,fine) + .6*smoothstep(.56,.74,fbm(q*2.6+w*3.+9.));
+    dust *= smoothstep(3., 11., r) * (1.-smoothstep(36., 52., r));
+    light *= exp(-dust*vec3(1.6,2.1,2.7));
+    light *= smoothstep(.02, .35, abs(normalize(cameraPosition-vW).y));
+    gl_FragColor = vec4(light*.75, 1.);
+  }`}));
+disk.renderOrder = 0.5;
+galaxy.add(disk);
+
+// далёкий фон
+const sky = [];
+for(let i=0;i<5000;i++){
+  const v = new THREE.Vector3(gauss(),gauss(),gauss()).setLength(1800);
+  sky.push({p:v.toArray(), c:rnd()<0.5?hot:pale, a:0.15+rnd()*rnd()*0.6, s:3+rnd()*rnd()*6});
+}
+cloud(sky, starFrag, THREE.AdditiveBlending, 0, scene);
+
+const composer = new EffectComposer(renderer);
+composer.setPixelRatio(PR);
+composer.addPass(new RenderPass(scene, camera));
+const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.6, 0.5, 0.72);
+composer.addPass(bloom);
+composer.addPass(new OutputPass());
+const grade = new ShaderPass({
+  uniforms:{tDiffuse:{value:null}, uTime:uniforms.uTime},
+  vertexShader:`varying vec2 vUv; void main(){vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+  fragmentShader:`uniform sampler2D tDiffuse; uniform float uTime; varying vec2 vUv;
+  void main(){
+    vec2 d = vUv-.5; float e = dot(d,d);
+    vec3 c = vec3(texture2D(tDiffuse, vUv-d*e*.002).r, texture2D(tDiffuse, vUv).g, texture2D(tDiffuse, vUv+d*e*.002).b);
+    c *= 1.-.55*e;
+    c += (fract(sin(dot(vUv+fract(uTime), vec2(12.9898,78.233)))*43758.5453)-.5)*.012;
+    gl_FragColor = vec4(c,1.);
+  }`});
+composer.addPass(grade);
+
+const sunLocal = new THREE.Vector3(...polar(26, SUN_A, 0)), v = new THREE.Vector3();
+let fly = null, spinBefore = null;
+function view(name){
+  const t = new THREE.Vector3();
+  let p;
+  if(name!=='arm' && spinBefore!==null){ $('spin').checked = spinBefore; spinBefore = null; }
+  if(name==='arm'){
+    spinBefore ??= $('spin').checked;
+    $('spin').checked = false;
+    const s = sunLocal.clone().applyQuaternion(galaxy.quaternion);
+    p = s.clone().multiplyScalar(1.12).setY(1.6);
+    t.copy(s).multiplyScalar(0.55);
+  } else p = new THREE.Vector3(...{main:[0,66,94], top:[0,125,0.1], edge:[0,3,115], near:[150,230,650], all:[0,600,1300]}[name]);
+  if(camera.aspect<1 && name!=='arm') p.multiplyScalar(Math.min(1/camera.aspect, 2.2));
+  if(name==='near'){ t.set(-90,-20,-90); $('names').checked = true; }
+  fly = {p, t};
+}
+document.querySelectorAll('[data-v]').forEach(b => b.onclick = () => view(b.dataset.v));
+controls.addEventListener('start', () => fly = null);
+$('expo').oninput = e => renderer.toneMappingExposure = +e.target.value;
+$('bloom').oninput = e => bloom.strength = +e.target.value;
+if(camera.aspect<1){ camera.position.multiplyScalar(2); $('ui').open = false; }
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth/innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+  composer.setSize(innerWidth, innerHeight);
+  uniforms.uScale.value = innerHeight*PR/2;
+});
+
+// соседние галактики: center, наклон, радиус, число звёзд, рукава (0 = неправильная)
+function neighbour(center, tilt, R, n, arms){
+  const g = new THREE.Group(); g.position.set(...center); g.rotation.set(...tilt); scene.add(g);
+  const st = [], gl = [], du = [];
+  for(let i=0;i<n;i++){
+    let p, c;
+    if(arms){
+      const core = i < n*0.25;
+      const r = core ? Math.abs(gauss())*R*0.12 : R*(0.12+0.88*Math.pow(rnd(),1.4));
+      const a = core || rnd()<0.3 ? rnd()*6.28 : Math.log(r/(R*0.12))/0.3 + (i%arms)*6.283/arms + gauss()*0.22;
+      p = polar(r, a, gauss()*R*(core ? 0.05 : 0.015));
+      c = warm.clone().lerp(blue, Math.min(r/R*1.4, 1));
+      if(!core && i%6===0) du.push({p:polar(r*0.93, a, 0), c:col('#0b0503'), a:0.22, s:R*0.05});
+      if(i%90===0) gl.push({p, c, a:0.09, s:R*0.16});
+    } else {
+      const blob = rnd()<0.35;
+      p = [gauss()*R*(blob?0.15:0.45) + (blob?R*0.2:0), gauss()*R*0.08, gauss()*R*(blob?0.1:0.28)];
+      c = blob ? hot : pale;
+      if(i%70===0) gl.push({p, c: i%350===0 ? col('#e0607f') : c, a:0.1, s:R*0.3});
+    }
+    st.push({p, c, a:0.5, s:0.5+rnd()*rnd()});
+  }
+  for(let i=0;i<12;i++) gl.push({p:[gauss(), 0, gauss()], c:pale, a:0.12, s:R*(arms?0.25:0.2)});
+  cloud(st, starFrag, THREE.AdditiveBlending, 1, g);
+  cloud(gl, cloudFrag, THREE.AdditiveBlending, 2, g);
+  if(du.length) cloud(du, cloudFrag, THREE.NormalBlending, 3, g);
+}
+// расстояния до Андромеды и Треугольника сильно сокращены, чтобы они помещались в кадр
+neighbour([-330,70,-230], [1.0,0,0.5], 75, 30000, 2);
+neighbour([-250,-40,-370], [0.6,0,-0.3], 30, 10000, 3);
+neighbour([75,-90,100], [0.5,0.4,0], 14, 7000, 0);
+neighbour([125,-115,55], [-0.3,1.2,0.4], 8, 3500, 0);
+
+// подписи
+const tags = [['Рукав Персея',34,0],['Рукав Стрельца',31,1],['Рукав Щита-Центавра',24,2],['Рукав Наугольника',19,3],['Центр: Стрелец A*',0]].map(([text,r,i]) => {
+  const el = document.createElement('div');
+  el.className = 'tag'; el.textContent = text; document.body.appendChild(el);
+  return {el, p:new THREE.Vector3(...(r ? polar(r, armAngle(r,i), 0) : [0,0,0]))};
+});
+for(const [text, ...xyz] of [['Андромеда, ≈2,5 млн св. лет',-330,70,-230], ['Треугольник, ≈2,7 млн св. лет',-250,-40,-370],
+    ['Большое Магелланово Облако, ≈160 тыс. св. лет',75,-90,100], ['Малое Магелланово Облако, ≈200 тыс. св. лет',125,-115,55]]){
+  const el = document.createElement('div');
+  el.className = 'tag'; el.textContent = text; document.body.appendChild(el);
+  tags.push({el, world:true, p:new THREE.Vector3(...xyz)});
+}
+// сверхновые (художественный эффект, намного чаще настоящих)
+const cv = document.createElement('canvas'); cv.width = cv.height = 128;
+const cx = cv.getContext('2d'), gr = cx.createRadialGradient(64,64,0,64,64,64);
+gr.addColorStop(0,'#fff'); gr.addColorStop(.12,'rgba(190,215,255,.8)'); gr.addColorStop(1,'rgba(80,120,255,0)');
+cx.fillStyle = gr; cx.fillRect(0,0,128,128);
+cx.fillStyle = 'rgba(210,228,255,.55)'; cx.fillRect(0,63,128,2); cx.fillRect(63,0,2,128);
+const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+const nova = new THREE.Sprite(new THREE.SpriteMaterial({map:tex, transparent:true, depthTest:false, blending:THREE.AdditiveBlending}));
+nova.renderOrder = 5; galaxy.add(nova);
+let age = 9;
+// кинотур и кнопки
+const stops = ['main','top','arm','edge','near'];
+let tour = false, step = 0, wait = 0, snap = false;
+function setTour(on){ tour = on; wait = 0; $('tour').textContent = on ? 'Остановить тур' : 'Кинотур'; }
+$('tour').onclick = () => setTour(!tour);
+document.querySelectorAll('[data-v]').forEach(b => b.addEventListener('click', () => setTour(false)));
+controls.addEventListener('start', () => setTour(false));
+$('shot').onclick = () => snap = true;
+$('full').onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.();
+$('hide').onclick = () => document.body.classList.toggle('hide');
+addEventListener('keydown', e => { if(e.code==='KeyH') $('hide').click(); });
+
+// галактики разных форм (расстояния в модели сжаты)
+function deep(center, tilt, R, type){
+  const g = new THREE.Group(); g.position.set(...center); g.rotation.set(...tilt); scene.add(g);
+  const st = [], gl = [], du = [];
+  const add = (p, c, a=0.5) => st.push({p, c, a, s:1+rnd()*1.4});
+  const ball = (n, k, flat, c) => { for(let i=0;i<n;i++) add([gauss()*R*k, gauss()*R*k*flat, gauss()*R*k], c, 0.3); };
+  const ring = (n, r, w, c) => { for(let i=0;i<n;i++){ const a = rnd()*6.283, q = r*R+gauss()*w*R;
+    add(polar(q, a, gauss()*R*0.02), c); if(i%80===0) gl.push({p:polar(q,a,0), c, a:0.12, s:R*0.18}); } };
+  const lane = (r, w) => { for(let i=0;i<900;i++) du.push({p:polar(r*R+gauss()*w*R, rnd()*6.283, gauss()*R*0.015), c:col('#090402'), a:0.3, s:R*0.09}); };
+  if(type==='ellip') ball(9000, 0.3, 0.8, warm);
+  if(type==='cenA'){ ball(9000, 0.3, 0.9, warm); lane(0.45, 0.09); }
+  if(type==='sombrero'){ ball(5000, 0.25, 0.6, pale); ring(5000, 0.85, 0.08, warm); lane(0.95, 0.03); }
+  if(type==='cart'){ ball(1500, 0.07, 0.3, warm); ring(6000, 0.95, 0.04, blue); ring(900, 0.32, 0.03, pale);
+    for(let i=0;i<1400;i++){ const r = R*(0.35+rnd()*0.55); add(polar(r, (i%9)*0.698+r/R+gauss()*0.04, 0), old); } }
+  if(type==='hoag'){ ball(3000, 0.1, 0.8, warm); ring(6000, 0.85, 0.08, blue); }
+  if(type==='cigar'){ for(let i=0;i<7000;i++) add([gauss()*R*0.45, gauss()*R*0.08, gauss()*R*0.12], pale, 0.35);
+    for(let i=0;i<2500;i++){ const y = gauss()*R*0.45; add([gauss()*(R*0.06+Math.abs(y)*0.25), y, gauss()*R*0.08], col('#ff5a5a'), 0.4); } }
+  if(type==='bar' || type==='spiral' || type==='whirl'){
+    const arms = type==='spiral' ? 4 : 2, r0 = type==='bar' ? 0.42 : 0.12;
+    ball(2500, 0.1, 0.5, warm);
+    if(type==='bar') for(let i=0;i<2500;i++) add([gauss()*R*0.22, gauss()*R*0.03, gauss()*R*0.05], warm);
+    for(let i=0;i<8000;i++){ const r = R*(r0+(1-r0)*Math.pow(rnd(),1.3)), a = Math.log(r/(R*r0))/0.3 + (i%arms)*6.283/arms + gauss()*0.16;
+      add(polar(r, a, gauss()*R*0.02), pale.clone().lerp(blue, r/R));
+      if(i%9===0) du.push({p:polar(r*0.92, a, 0), c:col('#0b0503'), a:0.24, s:R*0.07});
+      if(i%90===0) gl.push({p:polar(r, a, 0), c:col(i%270 ? '#8aa6e0' : '#e0607f'), a:0.13, s:R*0.16}); }
+    if(type==='whirl') for(let i=0;i<2500;i++) add([R*1.15+gauss()*R*0.12, gauss()*R*0.07, gauss()*R*0.1], warm, 0.35);
+  }
+  gl.push({p:[0,0,0], c:warm, a:0.3, s:R*0.45});
+  cloud(st, starFrag, THREE.AdditiveBlending, 1, g);
+  cloud(gl, cloudFrag, THREE.AdditiveBlending, 2, g);
+  if(du.length) cloud(du, cloudFrag, THREE.NormalBlending, 3, g);
+}
+const catalog = [
+  ['Млечный Путь','Известен с древности; в 1610 г. Галилей увидел, что он состоит из звёзд','Мы внутри него',[0,0,0],50],
+  ['Андромеда (M31)','Описана ас-Суфи около 964 г.','≈2,5 млн св. лет',[-330,70,-230],75],
+  ['Галактика Треугольника (M33)','Ходиерна, до 1654 г.; Мессье, 1764 г.','≈2,7 млн св. лет',[-250,-40,-370],30],
+  ['Большое Магелланово Облако','Известно с древности; описано ас-Суфи около 964 г.','≈160 тыс. св. лет',[75,-90,100],14],
+  ['Малое Магелланово Облако','Известно с древности народам Южного полушария; в Европе после плавания Магеллана (1519–1522)','≈200 тыс. св. лет',[125,-115,55],8]
+];
+for(const [name, found, dist, pos, R, type] of [
+  ['M87, эллиптическая','Шарль Мессье, 1781 г.','≈54 млн св. лет',[450,120,-350],60,'ellip'],
+  ['Сомбреро (M104)','Пьер Мешен, 1781 г.','≈31 млн св. лет',[520,-100,150],48,'sombrero'],
+  ['Водоворот (M51)','Шарль Мессье, 1773 г.','≈28 млн св. лет',[250,260,-520],50,'whirl'],
+  ['NGC 1300, с перемычкой','Джон Гершель, 1835 г.','≈65 млн св. лет',[-520,-120,120],55,'bar'],
+  ['Центавр A','Джеймс Данлоп, 1826 г.','≈12 млн св. лет',[380,-230,380],45,'cenA'],
+  ['Сигара (M82)','Иоганн Боде, 1774 г.','≈12 млн св. лет',[-420,230,200],40,'cigar'],
+  ['Вертушка (M101)','Пьер Мешен, 1781 г.','≈21 млн св. лет',[-80,330,-450],65,'spiral'],
+  ['Колесо Телеги, кольцевая','Фриц Цвикки, 1941 г.','≈500 млн св. лет',[-560,80,-380],55,'cart'],
+  ['Объект Хога, кольцевая','Арт Хог, 1950 г.','≈600 млн св. лет',[100,-300,-480],42,'hoag']]){
+  deep(pos, [0.55, 0, type==='sombrero' ? -0.2 : 0.3], R, type);
+  catalog.push([name, found, dist, pos, R]);
+  const el = document.createElement('div');
+  el.className = 'tag'; el.textContent = name; document.body.appendChild(el);
+  tags.push({el, world:true, p:new THREE.Vector3(...pos)});
+}
+// голоса: сначала самые естественные из установленных
+let ruVoices = [];
+const rank = v => [/natural|neural/i, /premium|enhanced|улучш/i, /online/i, /google/i, /milena|svetlana|светлана|милена|katya|катя/i]
+  .reduce((n, re, i) => n + (re.test(v.name) ? 16>>i : 0), 0);
+function loadVoices(){
+  if(!window.speechSynthesis) return;
+  const chosen = $('voices').selectedOptions[0]?.text;
+  ruVoices = speechSynthesis.getVoices().filter(v => v.lang.toLowerCase().startsWith('ru')).sort((a,b) => rank(b)-rank(a));
+  $('voices').replaceChildren(...(ruVoices.length ? ruVoices.map((v,i) => new Option(v.name, i, false, v.name===chosen)) : [new Option('Русский по умолчанию', -1)]));
+}
+loadVoices();
+window.speechSynthesis?.addEventListener?.('voiceschanged', loadVoices);
+function say(text){
+  if(!window.speechSynthesis) return;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text.replace(/ г\./g, ' году').replace(/ гг\./g, ' годах'));
+  u.lang = 'ru-RU'; u.voice = ruVoices[$('voices').value] || null;
+  u.rate = +$('rate').value; u.pitch = +$('pitch').value;
+  speechSynthesis.speak(u);
+}
+$('try').onclick = () => say('Здравствуйте! Добро пожаловать в путешествие по галактикам.');
+
+// клик по галактике: карточка, озвучка, подлёт
+const card = $('card'), [title, l1, l2] = [card.querySelector('b'), ...card.querySelectorAll('p')];
+card.querySelector('button').onclick = () => { card.hidden = true; speechSynthesis?.cancel(); };
+let down = [0,0];
+renderer.domElement.addEventListener('pointerdown', e => down = [e.clientX, e.clientY]);
+renderer.domElement.addEventListener('pointerup', e => {
+  if(Math.hypot(e.clientX-down[0], e.clientY-down[1]) > 6) return;
+  let best = null, score = 1;
+  for(const item of catalog){
+    const w = new THREE.Vector3(...item[3]), rad = Math.max(24, item[4]*innerHeight*0.9/camera.position.distanceTo(w));
+    w.project(camera);
+    const d = Math.hypot((w.x+1)*innerWidth/2-e.clientX, (1-w.y)*innerHeight/2-e.clientY)/rad;
+    if(w.z<1 && d<score){ best = item; score = d; }
+  }
+  if(!best) return;
+  const [name, found, dist, pos, R] = best;
+  title.textContent = name; l1.textContent = 'Обнаружение: '+found; l2.textContent = 'Расстояние: '+dist;
+  card.hidden = false; setTour(false);
+  const t = new THREE.Vector3(...pos);
+  fly = {t, p:t.clone().add(new THREE.Vector3(0.2,0.55,1).setLength(R*(camera.aspect<1 ? 5 : 3)))};
+  if($('voice').checked) say(name+'. '+found);
+});
+
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.05);
+  uniforms.uTime.value += dt;
+  // единая угловая скорость, чтобы рукава не закручивались
+  if($('spin').checked) galaxy.rotation.y -= dt*0.02*$('speed').value;
+  if(fly){
+    const k = 1-Math.exp(-dt*(tour?0.7:3));
+    camera.position.lerp(fly.p, k);
+    controls.target.lerp(fly.t, k);
+    if(camera.position.distanceTo(fly.p)<0.1) fly = null;
+  }
+  if(tour && (wait -= dt) <= 0){ view(stops[step++ % stops.length]); wait = 9; }
+  controls.update();
+  age += dt;
+  if(age > 5){
+    age = 0;
+    const r = 14 + rnd()*26;
+    nova.position.set(...polar(r, armAngle(r, rnd()*4|0), 0));
+  }
+  const flash = Math.min(age*5,1)*Math.exp(-age*1.4);
+  nova.visible = $('nova').checked;
+  nova.material.opacity = flash;
+  nova.scale.setScalar(1 + 5*flash);
+  composer.render();
+  if(snap){
+    snap = false;
+    const a = document.createElement('a');
+    a.download = 'milky-way.png'; a.href = renderer.domElement.toDataURL(); a.click();
+  }
+  for(const tag of tags){
+    v.copy(tag.p); if(!tag.world) v.applyMatrix4(galaxy.matrixWorld); v.project(camera);
+    const on = $('names').checked && v.z<1;
+    tag.el.style.display = on ? 'block' : 'none';
+    if(on) tag.el.style.transform = `translate(${(v.x+1)*innerWidth/2}px,${(1-v.y)*innerHeight/2}px)`;
+  }
+  v.copy(sunLocal).applyMatrix4(galaxy.matrixWorld).project(camera);
+  const show = $('mark').checked && v.z<1;
+  $('sun').style.display = show ? 'block' : 'none';
+  if(show) $('sun').style.transform = `translate(${(v.x+1)*innerWidth/2}px,${(1-v.y)*innerHeight/2}px)`;
+});
+$('msg').remove();
+</script>
+</body>
+</html>
